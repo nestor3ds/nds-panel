@@ -14,7 +14,7 @@
       --border: #232b3a;
       --text-main: #f1f5f9;
       --text-muted: #94a3b8;
-      --accent: #eab308; /* Dorado TarotReader por defecto */
+      --accent: #eab308;
       --accent-soft: rgba(234, 179, 8, 0.14);
       --green: #10b981;
       --red: #ef4444;
@@ -57,6 +57,7 @@
       cursor: pointer; font-size: 0.9rem; transition: opacity 0.2s;
     }
     .btn:hover { opacity: 0.9; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-block { width: 100%; }
     .btn-outline {
       background: transparent; color: var(--text-main);
@@ -91,6 +92,7 @@
       border-radius: 999px; border: 1px solid var(--border);
     }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .dot.warn { background: var(--accent); }
 
     /* Banner de Alertas */
     .alerts-grid { display: grid; gap: 10px; margin-bottom: 24px; }
@@ -211,7 +213,7 @@
         <span class="brand-badge">NDS-APPS</span>
         <div>
           <h1 style="font-size:1.25rem;">Command Center</h1>
-          <span style="font-size:0.8rem; color:var(--text-muted);" id="last-sync">Modo Demo • Listo para conectar APIs</span>
+          <span style="font-size:0.8rem; color:var(--text-muted);" id="last-sync">Conectando con Google Play...</span>
         </div>
       </div>
 
@@ -221,7 +223,7 @@
           <option value="game">🎮 Próximo Videojuego (En desarrollo)</option>
           <option value="all">🌐 Vista Global Estudio</option>
         </select>
-        <div class="status-pill"><span class="dot"></span> API Online</div>
+        <div class="status-pill"><span class="dot" id="api-dot"></span> <span id="api-status-text">Play API</span></div>
         <button class="btn btn-outline" onclick="refreshData()">↻ Actualizar</button>
       </div>
     </header>
@@ -238,8 +240,8 @@
       </div>
       <div class="card">
         <div class="kpi-label">VALORACIÓN PLAY STORE</div>
-        <div class="digital-number" id="kpi-rating">0.0 ★</div>
-        <div class="kpi-sub" id="kpi-reviews-count">Basado en 0 opiniones</div>
+        <div class="digital-number" id="kpi-rating">-- ★</div>
+        <div class="kpi-sub" id="kpi-reviews-count">Cargando opiniones...</div>
       </div>
       <div class="card">
         <div class="kpi-label">USUARIOS ACTIVOS (30D)</div>
@@ -272,7 +274,7 @@
         </div>
         <div class="meta-row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
           <span>Próximo cierre Google Cloud:</span>
-          <b id="next-invoice-date" style="color:var(--text-main);">31 Dic 2026</b>
+          <b id="next-invoice-date" style="color:var(--text-main);">15 Dic 2026</b>
         </div>
       </div>
 
@@ -301,6 +303,8 @@
 
   <script>
     const DEV_PIN = "1234"; // Luego lo cambias por tu PIN personal
+    // Pega aquí la URL /exec que te dio Google Apps Script al implementar tu App web
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzpP6VdBERZNmShmlZR42OLV0V78x366NrJuX4EL2eVSj9Powsz_fwW9boYtv8_7Fbeyg/exec";
 
     const DATA = {
       tarot: {
@@ -308,20 +312,18 @@
         accentSoft: "rgba(234, 179, 8, 0.14)",
         downloads: 148,
         downloadsWeek: "+42",
-        rating: "4.9 ★",
-        reviewsCount: "Basado en 19 opiniones",
+        rating: "-- ★",
+        reviewsCount: "Sincronizando con Google Play...",
         activeUsers: 112,
         apiSpent: 2.35,
         apiLimit: 10.00,
-        daysToBilling: 12,
+        daysToBilling: 11,
         nextInvoice: "15 Dic 2026",
         daily: [4, 6, 5, 8, 7, 5, 7],
         days: ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"],
-        reviews: [
-          { id: 1, user: "Camila R.", stars: 5, date: "Hoy", text: "Me encantó la interpretación de la tirada celta y la carta natal, súper clara.", reply: "" },
-          { id: 2, user: "Lucas M.", stars: 3, date: "Ayer", text: "Muy buena app, aunque estaría genial poder guardar el historial de tiradas.", reply: "" },
-          { id: 3, user: "Sofía G.", stars: 5, date: "Hace 2 días", text: "Súper intuitiva y funciona rápido en español e inglés.", reply: "¡Muchas gracias Sofía! Nos alegra que disfrutes TarotReader." }
-        ]
+        reviews: [],
+        liveLoaded: false,
+        liveError: ""
       },
       game: {
         accent: "#3b82f6",
@@ -333,22 +335,26 @@
         activeUsers: 0,
         apiSpent: 0.00,
         apiLimit: 10.00,
-        daysToBilling: 12,
+        daysToBilling: 11,
         nextInvoice: "15 Dic 2026",
         daily: [0, 0, 0, 0, 0, 0, 0],
         days: ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"],
-        reviews: []
+        reviews: [],
+        liveLoaded: true,
+        liveError: ""
       }
     };
 
     let currentProject = "tarot";
     let currentFilter = "all";
+    let isLoadingReviews = false;
 
     function unlock() {
       const val = document.getElementById("pin-input").value;
       if (val === DEV_PIN) {
         document.getElementById("lock-screen").style.display = "none";
         renderDashboard();
+        fetchLiveReviews();
       } else {
         document.getElementById("pin-error").style.display = "block";
       }
@@ -359,7 +365,7 @@
     });
 
     function animateCounter(el, target, prefix = "", suffix = "", decimals = 0) {
-      const duration = 600;
+      const duration = 500;
       const startTime = performance.now();
       function update(now) {
         const progress = Math.min((now - startTime) / duration, 1);
@@ -374,6 +380,81 @@
       const val = document.getElementById("project-select").value;
       currentProject = val === "all" ? "tarot" : val;
       renderDashboard();
+      if (currentProject === "tarot") fetchLiveReviews();
+    }
+
+    function formatReviewDate(secondsVal) {
+      if (!secondsVal) return "Reciente";
+      const num = Number(secondsVal);
+      if (!Number.isFinite(num) || num <= 0) return String(secondsVal);
+      const ms = num > 1e12 ? num : num * 1000;
+      return new Date(ms).toLocaleDateString("es-AR", { day: "2-digit", month: "short" });
+    }
+
+    function updateRatingFromReviews(projectKey) {
+      const proj = DATA[projectKey];
+      if (!proj.liveLoaded) return;
+      if (!proj.reviews.length) {
+        proj.rating = "Sin ★";
+        proj.reviewsCount = "0 opiniones publicadas en Google Play";
+        return;
+      }
+      const sum = proj.reviews.reduce((acc, r) => acc + (Number(r.stars) || 0), 0);
+      const avg = (sum / proj.reviews.length).toFixed(1);
+      proj.rating = `${avg} ★`;
+      proj.reviewsCount = `Basado en ${proj.reviews.length} opinión(es) en Play Store`;
+    }
+
+    async function fetchLiveReviews() {
+      const dot = document.getElementById("api-dot");
+      const statusText = document.getElementById("api-status-text");
+
+      if (!APPS_SCRIPT_URL || APPS_SCRIPT_URL.includes("PEGA_AQUI")) {
+        dot.className = "dot warn";
+        statusText.textContent = "Falta URL";
+        DATA.tarot.liveError = "Configura APPS_SCRIPT_URL en el código para cargar reseñas reales.";
+        renderDashboard();
+        return;
+      }
+
+      isLoadingReviews = true;
+      dot.className = "dot warn";
+      statusText.textContent = "Sincronizando...";
+      renderReviews();
+
+      try {
+        const sep = APPS_SCRIPT_URL.includes("?") ? "&" : "?";
+        const res = await fetch(`${APPS_SCRIPT_URL}${sep}action=reviews`);
+        const json = await res.json();
+
+        if (!json.ok) {
+          throw new Error(json.error || "Error al consultar Google Play");
+        }
+
+        DATA.tarot.reviews = (json.reviews || []).map((item, idx) => ({
+          id: String(item.id || idx),
+          user: item.user || "Usuario de Google Play",
+          stars: Number(item.stars) || 5,
+          date: formatReviewDate(item.date),
+          text: item.text || "(Opinión sin texto)",
+          reply: item.reply || ""
+        }));
+        DATA.tarot.liveLoaded = true;
+        DATA.tarot.liveError = "";
+        updateRatingFromReviews("tarot");
+
+        dot.className = "dot";
+        statusText.textContent = "Play API Online";
+        document.getElementById("last-sync").textContent = "Google Play sincronizado: " + new Date().toLocaleTimeString();
+      } catch (err) {
+        DATA.tarot.liveError = err.message;
+        dot.className = "dot warn";
+        statusText.textContent = "Error API";
+        document.getElementById("last-sync").textContent = "Error al sincronizar: " + err.message;
+      } finally {
+        isLoadingReviews = false;
+        renderDashboard();
+      }
     }
 
     function renderDashboard() {
@@ -403,6 +484,9 @@
       // Alertas
       const alertsEl = document.getElementById("alerts-container");
       alertsEl.innerHTML = "";
+      if (currentProject === "tarot" && d.liveError) {
+        alertsEl.innerHTML += `<div class="alert alert-danger"><span>⚠️ ${d.liveError}</span><span>Play API</span></div>`;
+      }
       const pendingCount = d.reviews.filter(r => !r.reply).length;
       if (pendingCount > 0) {
         alertsEl.innerHTML += `<div class="alert alert-warn"><span>💬 Tienes <b>${pendingCount} reseña(s)</b> sin responder en Google Play.</span><span>Abajo ↓</span></div>`;
@@ -439,45 +523,103 @@
 
     function renderReviews() {
       const listEl = document.getElementById("reviews-list");
-      let reviews = DATA[currentProject].reviews;
+      const proj = DATA[currentProject];
+
+      if (currentProject === "tarot" && isLoadingReviews) {
+        listEl.innerHTML = `<p style="color:var(--text-muted); font-size:0.9rem;">Cargando reseñas desde Google Play...</p>`;
+        return;
+      }
+
+      let reviews = proj.reviews;
       if (currentFilter === "pending") reviews = reviews.filter(r => !r.reply);
       if (currentFilter === "low") reviews = reviews.filter(r => r.stars <= 3);
 
       if (reviews.length === 0) {
-        listEl.innerHTML = `<p style="color:var(--text-muted); font-size:0.9rem;">No hay reseñas en esta vista.</p>`;
+        const msg = currentFilter === "all" && currentProject === "tarot" && proj.liveLoaded
+          ? "Aún no hay reseñas publicadas en Google Play para TarotReader."
+          : "No hay reseñas en esta vista.";
+        listEl.innerHTML = `<p style="color:var(--text-muted); font-size:0.9rem;">${msg}</p>`;
         return;
       }
 
-      listEl.innerHTML = reviews.map(r => `
-        <div class="review-item">
-          <div class="review-top">
-            <div><b>${r.user}</b> <span class="stars">${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</span></div>
-            <span style="color:var(--text-muted);">${r.date}</span>
+      listEl.innerHTML = reviews.map(r => {
+        const safeId = encodeURIComponent(String(r.id));
+        const starsCount = Math.min(Math.max(Number(r.stars) || 5, 1), 5);
+        return `
+          <div class="review-item">
+            <div class="review-top">
+              <div><b>${escapeHtml(r.user)}</b> <span class="stars">${"★".repeat(starsCount)}${"☆".repeat(5 - starsCount)}</span></div>
+              <span style="color:var(--text-muted);">${escapeHtml(r.date)}</span>
+            </div>
+            <p class="review-text">${escapeHtml(r.text)}</p>
+            ${r.reply
+              ? `<div class="replied-tag">✓ Respondido: "${escapeHtml(r.reply)}"</div>`
+              : `<div class="reply-box">
+                  <input type="text" id="reply-input-${safeId}" placeholder="Escribe tu respuesta para ${escapeHtml(r.user)}..." />
+                  <button class="btn" id="reply-btn-${safeId}" onclick="sendReply('${safeId}')">Responder</button>
+                </div>`
+            }
           </div>
-          <p class="review-text">${r.text}</p>
-          ${r.reply
-            ? `<div class="replied-tag">✓ Respondido: "${r.reply}"</div>`
-            : `<div class="reply-box">
-                <input type="text" id="reply-input-${r.id}" placeholder="Escribe tu respuesta para ${r.user}..." />
-                <button class="btn" onclick="sendReply(${r.id})">Responder</button>
-              </div>`
-          }
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
 
-    function sendReply(id) {
-      const input = document.getElementById(`reply-input-${id}`);
-      const text = input.value.trim();
-      if (!text) return;
-      const rev = DATA[currentProject].reviews.find(r => r.id === id);
-      if (rev) rev.reply = text;
-      renderDashboard();
+    async function sendReply(encodedId) {
+      const reviewId = decodeURIComponent(encodedId);
+      const input = document.getElementById(`reply-input-${encodedId}`);
+      const btn = document.getElementById(`reply-btn-${encodedId}`);
+      const replyText = input ? input.value.trim() : "";
+      if (!replyText) return;
+
+      if (!APPS_SCRIPT_URL || APPS_SCRIPT_URL.includes("PEGA_AQUI")) {
+        alert("Primero configura APPS_SCRIPT_URL en el código.");
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Enviando...";
+      }
+
+      try {
+        const res = await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "reply",
+            reviewId: reviewId,
+            replyText: replyText
+          })
+        });
+        const json = await res.json();
+        if (!json.ok) {
+          throw new Error(json.error || "No se pudo publicar la respuesta en Google Play");
+        }
+
+        const rev = DATA[currentProject].reviews.find(r => String(r.id) === String(reviewId));
+        if (rev) rev.reply = replyText;
+        renderDashboard();
+      } catch (err) {
+        alert("Error al responder: " + err.message);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Responder";
+        }
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
 
     function refreshData() {
       document.getElementById("last-sync").textContent = "Actualizado: " + new Date().toLocaleTimeString();
       renderDashboard();
+      if (currentProject === "tarot") fetchLiveReviews();
     }
   </script>
 </body>
